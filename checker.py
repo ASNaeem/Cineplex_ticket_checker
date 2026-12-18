@@ -88,6 +88,11 @@ def load_config(include_bot_settings: bool = True) -> dict:
     if tg_chat:
         config["telegram_chat_id"] = tg_chat
 
+    # Telegram user id(s) allowed to change settings from the bot (comma-separated).
+    tg_admins = get_var("TELEGRAM_ADMIN_ID")
+    if tg_admins:
+        config["telegram_admin_ids"] = [a.strip() for a in tg_admins.split(",") if a.strip()]
+
     if include_bot_settings:
         telegram_control.apply_overrides(config)
 

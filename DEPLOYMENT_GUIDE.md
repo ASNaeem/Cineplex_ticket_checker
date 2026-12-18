@@ -14,7 +14,8 @@ GitHub Actions is **NOT a web app**, so it has **no sleep timeout**. GitHub's cl
 2. Go to your repo -> **Settings** -> **Secrets and variables** -> **Actions** -> **New repository secret**.
 3. Add your secrets matching [.env](.env) (no login or token is needed):
    - `TELEGRAM_BOT_TOKEN`
-   - `TELEGRAM_CHAT_ID`
+   - `TELEGRAM_CHAT_ID` (your own chat id, or a group's id to alert friends too)
+   - `TELEGRAM_ADMIN_ID` (your Telegram user id: only you can change settings from the bot)
    - `TARGET_MOVIES`: e.g. `Avengers: Doomsday`
    - `TARGET_DATES`: e.g. `2026-12-22` (or `ALL`)
    - `TARGET_LOCATIONS`: optional, e.g. `BSC,SKS` (default `ALL`)

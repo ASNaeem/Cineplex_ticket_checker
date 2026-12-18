@@ -1,7 +1,10 @@
 """Change the checker's targets from Telegram.
 
 At the start of each check the checker reads new messages sent to the bot, applies
-any commands and replies. Only messages from TELEGRAM_CHAT_ID are obeyed. Settings
+any commands and replies. Commands are accepted from TELEGRAM_CHAT_ID (which may be
+a group) and from the private chats of the TELEGRAM_ADMIN_ID users. When
+TELEGRAM_ADMIN_ID is set, only those users can change settings; everyone in the
+chat can still use /status, /movies and /help. Settings
 set this way are saved in bot_settings.json and take priority over .env and the
 GitHub variables; /reset goes back to those.
 """
@@ -26,6 +29,8 @@ SETTINGS_FILE = os.environ.get("TELEGRAM_SETTINGS_FILE", "bot_settings.json")
 DHAKA = timezone(timedelta(hours=6))
 OVERRIDE_KEYS = ("target_movies", "target_dates", "target_locations")
 TOO_MANY_MATCHES = 4
+READ_ONLY_COMMANDS = {"start", "help", "status", "movies"}
+ADMIN_ONLY_REPLY = "🔒 Only the admin can change what is watched. You can use /status and /movies."
 
 HELP_TEXT = (
     "🎟️ <b>Star Cineplex ticket checker</b>\n\n"
@@ -35,7 +40,8 @@ HELP_TEXT = (
     "/status — show what is being watched\n"
     "/movies — movies on sale and coming soon (/movies all for every listed movie)\n"
     "/pause, /resume — stop or restart checking\n"
-    "/reset — go back to the .env / GitHub settings\n\n"
+    "/reset — go back to the .env / GitHub settings\n"
+    "<i>Changing settings may be limited to the admin.</i>\n\n"
     "Examples:\n"
     "<code>/watch Avengers: Doomsday</code>\n"
     "<code>/dates 2026-12-22, 2026-12-23</code>\n"
@@ -206,7 +212,7 @@ def status_text(base_config: dict, settings: dict) -> str:
     ])
 
 
-def handle_command(text: str, settings: dict, base_config: dict, get_snapshot=None) -> str:
+def handle_command(text: str, settings: dict, base_config: dict, get_snapshot=None, is_admin: bool = True) -> str:
     """Apply one command to settings (in place) and return the reply (Telegram HTML).
 
     get_snapshot, if given, returns the site's current Snapshot (or None); it is only
@@ -223,6 +229,8 @@ def handle_command(text: str, settings: dict, base_config: dict, get_snapshot=No
     if not match:
         return "Unknown command. Send /help for the list."
     cmd, args = match.group(1).lower(), match.group(2).strip()
+    if cmd not in READ_ONLY_COMMANDS and not is_admin:
+        return ADMIN_ONLY_REPLY
 
     if cmd in ("start", "help"):
         return HELP_TEXT
@@ -301,6 +309,7 @@ def poll_commands(base_config: dict, get_snapshot=None) -> bool:
         return False
     bot_token = notifier.telegram_bot_token.strip()
     chat_id = notifier.telegram_chat_id.strip()
+    admin_ids = {str(a).strip() for a in base_config.get("telegram_admin_ids", []) if str(a).strip()}
 
     settings = load_settings()
     try:
@@ -318,15 +327,21 @@ def poll_commands(base_config: dict, get_snapshot=None) -> bool:
         text = (message.get("text") or "").strip()
         if not text.startswith("/"):
             continue
-        if str((message.get("chat") or {}).get("id")) != chat_id:
+        chat = message.get("chat") or {}
+        from_id = str((message.get("from") or {}).get("id", ""))
+        msg_chat_id = str(chat.get("id"))
+        admin_dm = chat.get("type") == "private" and from_id in admin_ids
+        if msg_chat_id != chat_id and not admin_dm:
             print(f"🚫 Ignored Telegram command from another chat: {text.split()[0]}")
             continue
-        print(f"🤖 Telegram command: {text}")
-        reply = handle_command(text, settings, base_config, get_snapshot)
+        # Without TELEGRAM_ADMIN_ID everyone in the configured chat may change settings.
+        is_admin = not admin_ids or from_id in admin_ids
+        print(f"🤖 Telegram command from {'admin' if is_admin else 'member'}: {text}")
+        reply = handle_command(text, settings, base_config, get_snapshot, is_admin=is_admin)
         handled = True
         # Save before replying so a failed reply never re-applies the command.
         save_settings(settings)
-        notifier.send_telegram(reply, label="bot reply")
+        notifier.send_telegram(reply, label="bot reply", chat_id=msg_chat_id)
 
     save_settings(settings)
     return handled

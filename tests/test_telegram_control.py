@@ -199,7 +199,7 @@ class PollCommandsTests(unittest.TestCase):
         self.patches = [
             mock.patch.object(tc, "SETTINGS_FILE", os.path.join(self.dir.name, "bot.json")),
             mock.patch.object(Notifier, "send_telegram",
-                              lambda self, text, label="": replies.append(text) or True),
+                              lambda self, text, label="", chat_id=None: replies.append(text) or True),
             mock.patch("builtins.print"),
         ]
         for p in self.patches:
@@ -240,6 +240,73 @@ class PollCommandsTests(unittest.TestCase):
         with mock.patch.object(tc, "fetch_updates") as fetch:
             self.assertFalse(tc.poll_commands({**BASE, "telegram_bot_token": ""}))
             fetch.assert_not_called()
+
+
+GROUP = -1001234567890
+ADMIN, FRIEND, STRANGER = 111, 222, 333
+GROUP_BASE = {**BASE, "telegram_chat_id": str(GROUP), "telegram_admin_ids": [str(ADMIN)]}
+
+
+def msg(uid, text, chat, sender, chat_type="supergroup"):
+    return {"update_id": uid, "message": {"chat": {"id": chat, "type": chat_type},
+                                          "from": {"id": sender}, "text": text}}
+
+
+class GroupAdminTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.replies = []
+        replies = self.replies
+        self.patches = [
+            mock.patch.object(tc, "SETTINGS_FILE", os.path.join(self.dir.name, "bot.json")),
+            mock.patch.object(Notifier, "send_telegram",
+                              lambda self, text, label="", chat_id=None: replies.append((chat_id, text)) or True),
+            mock.patch("builtins.print"),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in reversed(self.patches):
+            p.stop()
+        self.dir.cleanup()
+
+    def poll(self, updates, base=GROUP_BASE):
+        with mock.patch.object(tc, "fetch_updates", return_value=updates):
+            tc.poll_commands(base, lambda: None)
+        return tc.load_settings()
+
+    def test_friend_can_read_but_not_change(self):
+        settings = self.poll([msg(1, "/watch Hacked", GROUP, FRIEND), msg(2, "/pause", GROUP, FRIEND),
+                              msg(3, "/status", GROUP, FRIEND)])
+        self.assertNotIn("target_movies", settings)
+        self.assertNotIn("paused", settings)
+        self.assertEqual([c for c, _ in self.replies], [str(GROUP)] * 3)
+        self.assertIn("Only the admin", self.replies[0][1])
+        self.assertIn("Only the admin", self.replies[1][1])
+        self.assertIn("Current watch", self.replies[2][1])
+
+    def test_admin_can_change_in_group(self):
+        settings = self.poll([msg(1, "/watch Dune", GROUP, ADMIN)])
+        self.assertEqual(settings["target_movies"], ["Dune"])
+        self.assertEqual(self.replies[0][0], str(GROUP))
+
+    def test_admin_private_chat_is_accepted_and_answered_privately(self):
+        settings = self.poll([msg(1, "/dates tomorrow", ADMIN, ADMIN, chat_type="private")])
+        self.assertIn("target_dates", settings)
+        self.assertEqual(self.replies, [(str(ADMIN), self.replies[0][1])])
+
+    def test_strangers_are_ignored_everywhere(self):
+        settings = self.poll([msg(1, "/watch X", STRANGER, STRANGER, chat_type="private"),
+                              msg(2, "/watch X", -999, ADMIN)])   # even the admin, in some other group
+        self.assertNotIn("target_movies", settings)
+        self.assertEqual(self.replies, [])
+        self.assertEqual(settings["update_offset"], 3)
+
+    def test_without_admin_setting_anyone_in_chat_may_change(self):
+        base = {**GROUP_BASE, "telegram_admin_ids": []}
+        settings = self.poll([msg(1, "/watch Dune", GROUP, FRIEND)], base=base)
+        self.assertEqual(settings["target_movies"], ["Dune"])
 
 
 if __name__ == "__main__":

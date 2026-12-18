@@ -47,6 +47,13 @@ Commands are read at the start of each check (every 30 seconds locally). Only me
 
 Run only one copy of the checker at a time (local *or* GitHub Actions). Each copy keeps its own bot settings, and they would both answer your commands. On GitHub Actions, commands are read only while a run is active, and Telegram keeps unread messages for 24 hours.
 
+### Alert friends too (Telegram group)
+1. Create a Telegram group with your friends and add your bot to it.
+2. Send `/status` in the group. Get the group's id (a negative number like `-1001234567890`) from `https://api.telegram.org/bot<TOKEN>/getUpdates`.
+3. Set `TELEGRAM_CHAT_ID` to the group id, and set `TELEGRAM_ADMIN_ID` to your own Telegram user id (your old private `TELEGRAM_CHAT_ID`). On GitHub, set both as repository secrets.
+
+Alerts then go to the whole group. Everyone in the group can use `/status`, `/movies` and `/help`, but only the admin can change settings with `/watch`, `/dates`, `/branches`, `/pause`, `/resume` and `/reset`. The admin can also send commands to the bot in a private chat, and those replies stay private. Leave `TELEGRAM_ADMIN_ID` empty to let anyone in the group change settings.
+
 ### Step 3: Run the Ticket Checker
 Run the checker script in PowerShell or Command Prompt:
 ```bash

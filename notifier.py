@@ -79,15 +79,15 @@ class Notifier:
         chat_id = (self.telegram_chat_id or "").strip()
         return bool(bot_token and chat_id and bot_token != "PASTE_YOUR_TELEGRAM_BOT_TOKEN_HERE")
 
-    def send_telegram(self, html_text: str, label: str = "alert") -> bool:
-        """Send a message to your phone via the Telegram Bot API. The text is Telegram HTML."""
+    def send_telegram(self, html_text: str, label: str = "alert", chat_id: str = None) -> bool:
+        """Send a message via the Telegram Bot API (Telegram HTML), to TELEGRAM_CHAT_ID unless chat_id is given."""
         if not self._telegram_configured():
             return False
 
         try:
             tg_url = f"https://api.telegram.org/bot{self.telegram_bot_token.strip()}/sendMessage"
             payload = {
-                "chat_id": self.telegram_chat_id.strip(),
+                "chat_id": str(chat_id or self.telegram_chat_id).strip(),
                 "text": _truncate(html_text, 4096),
                 "parse_mode": "HTML",
                 "disable_web_page_preview": True,

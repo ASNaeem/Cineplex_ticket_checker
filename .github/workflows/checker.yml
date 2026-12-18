@@ -51,6 +51,7 @@ jobs:
           TARGET_LOCATIONS: "${{ vars.TARGET_LOCATIONS || secrets.TARGET_LOCATIONS || 'ALL' }}"
           TELEGRAM_BOT_TOKEN: "${{ secrets.TELEGRAM_BOT_TOKEN }}"
           TELEGRAM_CHAT_ID: "${{ secrets.TELEGRAM_CHAT_ID }}"
+          TELEGRAM_ADMIN_ID: "${{ secrets.TELEGRAM_ADMIN_ID }}"
         run: |
           python .github/run_cloud.py
 
