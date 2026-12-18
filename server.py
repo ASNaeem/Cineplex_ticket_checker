@@ -2,7 +2,7 @@ import sys
 import threading
 import time
 from http.server import HTTPServer, BaseHTTPRequestHandler
-from checker import run_checker
+from checker import main as run_checker
 
 # Fix encoding
 if hasattr(sys.stdout, 'reconfigure'):

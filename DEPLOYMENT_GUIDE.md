@@ -12,14 +12,13 @@ GitHub Actions is **NOT a web app**, so it has **no sleep timeout**. GitHub's cl
 ### Setup (2 Minutes):
 1. Push your project to a **Private GitHub Repository**.
 2. Go to your repo -> **Settings** -> **Secrets and variables** -> **Actions** -> **New repository secret**.
-3. Add your secrets matching [.env](file:///d:/Projects/Cineplex_ticket_checker/.env):
-   - `AUTH_TOKEN`
-   - `CINEPLEX_EMAIL`
-   - `CINEPLEX_PASSWORD`
+3. Add your secrets matching [.env](.env) (no login or token is needed):
    - `TELEGRAM_BOT_TOKEN`
    - `TELEGRAM_CHAT_ID`
-   - `TARGET_MOVIES`: `Spider-Man: Brand New Day`
-   - `TARGET_DATES`: `2026-08-04`
+   - `TARGET_MOVIES`: e.g. `Avengers: Doomsday`
+   - `TARGET_DATES`: e.g. `2026-12-22` (or `ALL`)
+   - `TARGET_LOCATIONS`: optional, e.g. `BSC,SKS` (default `ALL`)
+   - `CHECKER_ENABLED`: `true` (as a repository **variable**) to turn checking on
 4. **Done!** It runs in GitHub's cloud 24/7 automatically.
 
 ---
@@ -27,7 +26,7 @@ GitHub Actions is **NOT a web app**, so it has **no sleep timeout**. GitHub's cl
 ## 🚀 Solution 2: Render.com + UptimeRobot (Keeps Awake 24/7)
 
 ### How to bypass Render's 15-minute free sleep timeout:
-Render free web services sleep after 15 minutes of no web traffic. We created [server.py](file:///d:/Projects/Cineplex_ticket_checker/server.py) which adds a `/ping` endpoint. By setting up a free ping service (like UptimeRobot), Render **STAYS AWAKE 24/7 FOREVER**!
+Render free web services sleep after 15 minutes of no web traffic. We created [server.py](server.py) which adds a `/ping` endpoint. By setting up a free ping service (like UptimeRobot), Render **STAYS AWAKE 24/7 FOREVER**!
 
 ### Setup Steps:
 1. Push project to GitHub.

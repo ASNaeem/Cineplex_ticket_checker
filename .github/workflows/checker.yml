@@ -10,7 +10,8 @@ on:
 
 concurrency:
   group: cineplex-ticket-checker
-  cancel-in-progress: true
+  # Queue a new run instead of cancelling the running one, so its alert history is always saved.
+  cancel-in-progress: false
 
 jobs:
   check-tickets:
@@ -31,18 +32,30 @@ jobs:
           pip install -r requirements.txt
           python -m playwright install chromium
 
+      - name: Restore alert history
+        uses: actions/cache/restore@v4
+        with:
+          path: notified_state.json
+          key: notified-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: notified-state-
+
       - name: Run 30-Second Loop for 5 Minutes
         env:
           PYTHONIOENCODING: "utf-8"
           PYTHONUNBUFFERED: "1"
           CHECKER_ENABLED: "${{ vars.CHECKER_ENABLED || secrets.CHECKER_ENABLED || 'false' }}"
-          AUTH_TOKEN: "${{ secrets.AUTH_TOKEN }}"
-          CINEPLEX_EMAIL: "${{ secrets.CINEPLEX_EMAIL }}"
-          CINEPLEX_PASSWORD: "${{ secrets.CINEPLEX_PASSWORD }}"
-          TARGET_MOVIES: "${{ vars.TARGET_MOVIES || secrets.TARGET_MOVIES || 'Spider-Man: Brand New Day' }}"
-          TARGET_DATES: "${{ vars.TARGET_DATES || secrets.TARGET_DATES || '2026-08-04' }}"
+          TARGET_MOVIES: "${{ vars.TARGET_MOVIES || secrets.TARGET_MOVIES || 'ALL' }}"
+          TARGET_DATES: "${{ vars.TARGET_DATES || secrets.TARGET_DATES || 'ALL' }}"
           TARGET_LOCATIONS: "${{ vars.TARGET_LOCATIONS || secrets.TARGET_LOCATIONS || 'ALL' }}"
           TELEGRAM_BOT_TOKEN: "${{ secrets.TELEGRAM_BOT_TOKEN }}"
           TELEGRAM_CHAT_ID: "${{ secrets.TELEGRAM_CHAT_ID }}"
         run: |
           python .github/run_cloud.py
+
+      # Runs even when the job fails or is cancelled, so already-sent alerts are not repeated next run.
+      - name: Save alert history
+        if: always() && hashFiles('notified_state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: notified_state.json
+          key: notified-state-${{ github.run_id }}-${{ github.run_attempt }}

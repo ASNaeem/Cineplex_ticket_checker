@@ -1,7 +1,9 @@
+"""Send one test message to check TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. Run: python test_telegram.py"""
+import os
 import sys
-sys.path.append(r"d:\Projects\Cineplex_ticket_checker")
 
-import json
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 from checker import load_config
 from notifier import Notifier
 
@@ -13,15 +15,20 @@ bot_token = cfg.get("telegram_bot_token", "")
 chat_id = cfg.get("telegram_chat_id", "")
 
 print("=== TELEGRAM BOT TEST ===")
-print("Bot Token:", bot_token[:15] + "..." if bot_token else "NOT CONFIGURED")
+print("Bot Token:", "configured" if bot_token else "NOT CONFIGURED")
 print("Chat ID  :", chat_id if chat_id else "NOT CONFIGURED")
 
-if not bot_token or not chat_id or bot_token == "PASTE_YOUR_TELEGRAM_BOT_TOKEN_HERE":
+notifier = Notifier(telegram_bot_token=bot_token, telegram_chat_id=chat_id)
+if not notifier._telegram_configured():
     print("\n⚠️ Please set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in your '.env' file first!")
-else:
-    notifier = Notifier(telegram_bot_token=bot_token, telegram_chat_id=chat_id)
-    notifier.send_telegram(
-        title="🔔 TEST NOTIFICATION",
-        message="Your Telegram Bot is configured successfully! You will receive instant phone notifications when August 4th tickets release for Spider-Man: Brand New Day.",
-        link="https://ticket.cineplexbd.com/home"
-    )
+    sys.exit(1)
+
+targets = ", ".join(cfg.get("target_movies", ["ALL"]))
+ok = notifier.send_telegram(
+    "🔔 <b>TEST NOTIFICATION</b>\n\n"
+    "Your Telegram bot is configured. You will get an alert here when tickets go on sale for: "
+    f"<b>{targets}</b>.\n\n"
+    '🎟️ <a href="https://starcineplex.com/showtimes">Star Cineplex showtimes</a>',
+    label="test message",
+)
+sys.exit(0 if ok else 1)

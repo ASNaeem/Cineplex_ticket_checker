@@ -21,3 +21,7 @@ downloads/
 .vscode/
 .idea/
 *.swp
+
+# Local alert history (which shows were already alerted)
+notified_state.json
+notified_state.json.tmp
