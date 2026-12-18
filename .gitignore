@@ -27,3 +27,6 @@ notified_state.json
 notified_state.json.tmp
 bot_settings.json
 bot_settings.json.tmp
+
+# Local run logs
+logs/

@@ -60,6 +60,17 @@ Run the checker script in PowerShell or Command Prompt:
 python checker.py
 ```
 
+### Keep it running in the background (Windows)
+starcineplex.com does not serve its data to data-center servers (GitHub Actions, Render and similar), so run the checker on a computer at home. [run_local.py](run_local.py) runs it with no window and logs to `logs/checker.log`. To start it at every log-on, register a Task Scheduler task (PowerShell):
+```powershell
+$root = 'F:\Cineplex_ticket_checker'   # this folder
+$action = New-ScheduledTaskAction -Execute (Join-Path (Split-Path (Get-Command python).Source) 'pythonw.exe') -Argument "`"$root\run_local.py`"" -WorkingDirectory $root
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName 'Cineplex Ticket Checker' -Action $action -Trigger $trigger -Settings $settings
+```
+Stop it with `Stop-ScheduledTask 'Cineplex Ticket Checker'`, start it with `Start-ScheduledTask 'Cineplex Ticket Checker'`, and remove it with `Unregister-ScheduledTask 'Cineplex Ticket Checker'`. It checks only while the PC is awake. To pause without stopping it, send `/pause` to the bot.
+
 To check your Telegram settings, run `python test_telegram.py`. To run the offline tests (no browser, network or alerts): `python -m unittest discover -s tests -v`.
 
 ---
