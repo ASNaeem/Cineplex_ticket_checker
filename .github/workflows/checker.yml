@@ -1,9 +1,9 @@
 name: Cineplex Ticket Checker (30-Sec Interval)
 
 on:
-  # schedule:
-  #   # Commented out to pause continuous background checks
-  #   - cron: '*/5 * * * *'
+  schedule:
+    # Every 5 minutes (GitHub may start scheduled runs late). Pause with the CHECKER_ENABLED variable or /pause.
+    - cron: '*/5 * * * *'
   workflow_dispatch:
   repository_dispatch:
     types: [check_tickets]
