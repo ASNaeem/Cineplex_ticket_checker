@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from cineplex_api import StarCineplexClient, localized, SITE_URL, SHOWTIMES_URL
 from notifier import Notifier
 import telegram_control
-from matching import normalize_title, is_movie_match, movie_titles  # noqa: F401 (re-exported)
+from matching import normalize_title, is_movie_match, movie_titles, is_location_match, is_bookable  # noqa: F401 (re-exported)
 
 ENV_FILE = ".env"
 CONFIG_FILE = "config.json"
@@ -103,24 +103,6 @@ def is_date_match(show_date_str: str, target_dates: list) -> bool:
         return True
     
     return show_date_str in [d.strip() for d in target_dates]
-
-def is_location_match(venue: dict, target_locations: list) -> bool:
-    """Match a venue by English/Bangla name, slug, short code or the old cineplexbd location id."""
-    if not target_locations or "ALL" in [str(l).upper() for l in target_locations]:
-        return True
-    names = [localized(venue.get("name"), "en"), localized(venue.get("name"), "bn"), venue.get("slug", "")]
-    names = [n.lower() for n in names if n]
-    ids = {str(venue.get("shortCode", "")).lower(), str(venue.get("cineplexbdLocationId", "")).lower()}
-    for target in target_locations:
-        target_str = str(target).strip().lower()
-        if not target_str:
-            continue
-        if target_str in ids or any(target_str in n for n in names):
-            return True
-    return False
-
-def is_bookable(show: dict) -> bool:
-    return str(show.get("status", "")).lower() == "selling" and int(show.get("availableSeats") or 0) > 0
 
 _site_alert_sent = False
 

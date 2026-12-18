@@ -60,11 +60,31 @@ def suggest_movies(movies: List[dict], target: str, limit: int = 3, cutoff: floa
     return [m for _, m in scored[:limit]]
 
 
+def is_location_match(venue: dict, target_locations: list) -> bool:
+    """Match a venue by English/Bangla name, slug, short code or the old cineplexbd location id."""
+    if not target_locations or "ALL" in [str(l).upper() for l in target_locations]:
+        return True
+    names = [localized(venue.get("name"), "en"), localized(venue.get("name"), "bn"), venue.get("slug", "")]
+    names = [n.lower() for n in names if n]
+    ids = {str(venue.get("shortCode", "")).lower(), str(venue.get("cineplexbdLocationId", "")).lower()}
+    for target in target_locations:
+        target_str = str(target).strip().lower()
+        if not target_str:
+            continue
+        if target_str in ids or any(target_str in n for n in names):
+            return True
+    return False
+
+
+def is_bookable(show: dict) -> bool:
+    return str(show.get("status", "")).lower() == "selling" and int(show.get("availableSeats") or 0) > 0
+
+
 def shows_on_sale_by_movie(shows: List[dict]) -> Dict[str, int]:
     """Number of shows on sale with seats left, per movie id."""
     counts: Dict[str, int] = {}
     for s in shows:
-        if str(s.get("status", "")).lower() == "selling" and int(s.get("availableSeats") or 0) > 0:
+        if is_bookable(s):
             counts[s.get("movieId")] = counts.get(s.get("movieId"), 0) + 1
     return counts
 
@@ -81,3 +101,32 @@ def is_coming_soon(movie: dict, today: date) -> bool:
     if d is not None:
         return d >= today
     return str(movie.get("releaseClassification", "")).lower() == "comingsoon"
+
+
+def sale_by_date(shows: List[dict], venues: Dict[str, dict], movie_id: str,
+                 target_locations: list = None) -> Dict[str, dict]:
+    """For one movie: {date: {"shows": n, "branches": {venue ids}}} of bookable shows at matching branches."""
+    out: Dict[str, dict] = {}
+    for s in shows:
+        if s.get("movieId") != movie_id or not is_bookable(s):
+            continue
+        venue = venues.get(s.get("venueId")) or {}
+        if venues and not is_location_match(venue, target_locations or ["ALL"]):
+            continue
+        day = out.setdefault(s.get("date") or "", {"shows": 0, "branches": set()})
+        day["shows"] += 1
+        day["branches"].add(s.get("venueId"))
+    out.pop("", None)
+    return out
+
+
+def format_dates(isos) -> str:
+    """'18, 19, 20 Dec' or '30, 31 Dec, 1 Jan' (sorted)."""
+    days = sorted({date.fromisoformat(d) for d in isos})
+    parts, current = [], []
+    for i, d in enumerate(days):
+        current.append(str(d.day))
+        if i == len(days) - 1 or (days[i + 1].month, days[i + 1].year) != (d.month, d.year):
+            parts.append(", ".join(current) + " " + d.strftime("%b"))
+            current = []
+    return ", ".join(parts)

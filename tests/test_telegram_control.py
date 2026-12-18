@@ -133,7 +133,7 @@ class MovieNameReportTests(unittest.TestCase):
         reply, _ = self.watch("Avengers")
         self.assertIn("matches 2 movies", reply)
         self.assertLess(reply.index("Doomsday"), reply.index("Endgame"))
-        self.assertIn("Endgame: Encore</b>: listed, nothing on sale yet", reply)  # sold-out show is not "on sale"
+        self.assertIn("Endgame: Encore</b>: listed, no tickets out yet", reply)  # sold-out show is not "on sale"
 
     def test_typo_suggests_but_still_saves(self):
         reply, settings = self.watch("Avangers")
@@ -186,9 +186,61 @@ class MovieNameReportTests(unittest.TestCase):
 
     def test_snapshot_only_fetched_when_needed(self):
         calls = []
-        tc.handle_command("/dates tomorrow", {}, BASE, lambda: calls.append(1) or SNAP)
-        tc.handle_command("/pause", {}, BASE, lambda: calls.append(1) or SNAP)
+        for cmd in ("/pause", "/resume", "/help", "/reset"):
+            tc.handle_command(cmd, {}, BASE, lambda: calls.append(1) or SNAP)
         self.assertEqual(calls, [])
+
+
+def dated(mid, venue, day, n=1, seats=10):
+    return [{"movieId": mid, "venueId": venue, "date": day, "status": "Selling", "availableSeats": seats}
+            for _ in range(n)]
+
+
+DATED = Snapshot(
+    venues={"bsc": {"id": "bsc", "name": {"en": "Bashundhara City"}, "shortCode": "BSC"},
+            "sny": {"id": "sny", "name": {"en": "Sony Square"}, "shortCode": "SNY"}},
+    movies={"av": movie("av", "Avengers: Doomsday", "2026-12-18")},
+    shows=dated("av", "bsc", "2026-12-21", 2) + dated("av", "sny", "2026-12-21") + dated("av", "sny", "2026-12-22")
+          + dated("av", "bsc", "2026-12-23", seats=0),   # sold out: not "out"
+)
+DATED_BASE = {**BASE, "target_movies": ["Avengers"]}
+
+
+class ReleaseStatusTests(unittest.TestCase):
+    def status(self, **settings):
+        with mock.patch.object(tc, "_today", return_value=date(2026, 12, 20)):
+            return tc.handle_command("/status", dict(settings), DATED_BASE, lambda: DATED)
+
+    def test_headline_lists_released_dates(self):
+        self.assertIn("tickets out for 21, 22 Dec (4 shows)", self.status())
+
+    def test_per_date_released_and_not_yet(self):
+        reply = self.status(target_dates=["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"])
+        self.assertIn("Mon 21 Dec: ✅ <b>tickets out</b>, 2 branches, 3 shows", reply)
+        self.assertIn("Tue 22 Dec: ✅ <b>tickets out</b>, 1 branch, 1 show", reply)
+        self.assertIn("Wed 23 Dec: ⏳ not released yet", reply)     # only a sold-out show
+        self.assertIn("Thu 24 Dec: ⏳ not released yet", reply)
+
+    def test_past_date(self):
+        self.assertIn("Sat 19 Dec: date has passed", self.status(target_dates=["2026-12-19"]))
+
+    def test_branch_filter(self):
+        reply = self.status(target_dates=["2026-12-22"], target_locations=["BSC"])
+        self.assertIn("tickets out at your branches for 21 Dec (2 shows)", reply)
+        self.assertIn("Tue 22 Dec: ⏳ not released yet at your branches", reply)
+
+    def test_on_sale_elsewhere_only(self):
+        reply = self.status(target_dates=["2026-12-22"], target_locations=["SKS"])
+        self.assertIn("on sale elsewhere, but not at your branches yet", reply)
+
+    def test_dates_command_reports_release(self):
+        with mock.patch.object(tc, "_today", return_value=date(2026, 12, 20)):
+            reply = tc.handle_command("/dates 2026-12-22", {}, DATED_BASE, lambda: DATED)
+        self.assertIn("Tue 22 Dec: ✅ <b>tickets out</b>", reply)
+
+    def test_format_dates_across_months(self):
+        from matching import format_dates
+        self.assertEqual(format_dates(["2027-01-01", "2026-12-30", "2026-12-31"]), "30, 31 Dec, 1 Jan")
 
 
 class PollCommandsTests(unittest.TestCase):

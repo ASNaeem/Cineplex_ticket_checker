@@ -18,8 +18,8 @@ from datetime import date, datetime, timedelta, timezone
 from html import escape
 
 from cineplex_api import localized
-from matching import (is_coming_soon, matching_movies, release_date, shows_on_sale_by_movie,
-                      suggest_movies)
+from matching import (format_dates, is_coming_soon, matching_movies, release_date, sale_by_date,
+                      shows_on_sale_by_movie, suggest_movies)
 from notifier import Notifier
 
 if hasattr(sys.stdout, 'reconfigure'):
@@ -124,19 +124,53 @@ def _today() -> date:
     return datetime.now(DHAKA).date()
 
 
-def describe_movie(movie: dict, on_sale: dict, today: date) -> str:
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else ('es' if word.endswith('ch') else 's')}"
+
+
+def describe_movie(movie: dict, on_sale: dict, today: date, snapshot=None,
+                   target_dates: list = None, target_locations: list = None, detail: bool = False) -> str:
+    """One movie's ticket status. With detail, also one line per watched date: released or not yet."""
     title = escape(localized(movie.get("title")))
-    count = on_sale.get(movie.get("id"), 0)
-    if count:
-        return f"<b>{title}</b>: on sale, {count} show{'s' if count != 1 else ''}"
-    if is_coming_soon(movie, today):
+    filtered = bool(target_locations) and "ALL" not in [str(l).upper() for l in target_locations]
+    where = " at your branches" if filtered else ""
+    by_date = sale_by_date(snapshot.shows, snapshot.venues, movie.get("id"), target_locations) if snapshot else {}
+
+    if by_date:
+        total = sum(d["shows"] for d in by_date.values())
+        line = f"<b>{title}</b>: tickets out{where} for {format_dates(by_date)} ({_plural(total, 'show')})"
+    elif on_sale.get(movie.get("id")) and filtered:
+        line = f"<b>{title}</b>: on sale elsewhere, but not at your branches yet"
+    elif on_sale.get(movie.get("id")):
+        count = on_sale[movie.get("id")]
+        line = f"<b>{title}</b>: on sale, {_plural(count, 'show')}"
+    elif is_coming_soon(movie, today):
         d = release_date(movie)
-        return f"<b>{title}</b>: coming soon" + (f", {d.strftime('%d %b %Y')}" if d else "")
-    return f"<b>{title}</b>: listed, nothing on sale yet"
+        line = f"<b>{title}</b>: coming soon" + (f", {d.strftime('%d %b %Y')}" if d else "")
+    else:
+        line = f"<b>{title}</b>: listed, no tickets out yet"
+
+    dates = [d for d in (target_dates or []) if d.upper() != "ALL"]
+    if detail and snapshot and dates:
+        for d in sorted(dates):
+            try:
+                day = date.fromisoformat(d)
+            except ValueError:
+                continue
+            label = day.strftime("%a %d %b")
+            if d in by_date:
+                info = by_date[d]
+                line += (f"\n          📅 {label}: ✅ <b>tickets out</b>{where}, "
+                         f"{_plural(len(info['branches']), 'branch')}, {_plural(info['shows'], 'show')}")
+            elif day < today:
+                line += f"\n          📅 {label}: date has passed"
+            else:
+                line += f"\n          📅 {label}: ⏳ not released yet{where}"
+    return line
 
 
-def watch_report(targets: list, snapshot) -> str:
-    """For each movie target, say which movies on the site it matches, or suggest close titles."""
+def watch_report(targets: list, snapshot, target_dates: list = None, target_locations: list = None) -> str:
+    """For each movie target: matching movies, whether tickets are out (per watched date), or suggestions."""
     targets = [t for t in (targets or []) if t.upper() != "ALL"]
     if not targets:
         return ""
@@ -159,13 +193,15 @@ def watch_report(targets: list, snapshot) -> str:
                     f"<code>{escape(localized(m.get('title')))}</code>" for m in close) + "?"
             lines.append(line)
         elif len(found) > TOO_MANY_MATCHES:
-            shown = "\n".join("      • " + describe_movie(m, on_sale, today) for m in found[:TOO_MANY_MATCHES])
+            shown = "\n".join("      • " + describe_movie(m, on_sale, today, snapshot, target_dates, target_locations)
+                              for m in found[:TOO_MANY_MATCHES])
             lines.append(f"⚠️ <b>{t}</b> matches {len(found)} movies, so a more specific name may be better:\n"
                          f"{shown}\n      … and {len(found) - TOO_MANY_MATCHES} more")
         else:
             label = "matches" if len(found) == 1 else f"matches {len(found)} movies"
             lines.append(f"🔎 <b>{t}</b> {label}:\n" + "\n".join(
-                "      • " + describe_movie(m, on_sale, today) for m in found))
+                "      • " + describe_movie(m, on_sale, today, snapshot, target_dates, target_locations, detail=True)
+                for m in found))
     return "\n".join(lines)
 
 
@@ -222,7 +258,8 @@ def handle_command(text: str, settings: dict, base_config: dict, get_snapshot=No
 
     def with_report(header: str) -> str:
         effective = apply_overrides(dict(base_config), settings)
-        report = watch_report(effective.get("target_movies", ["ALL"]), get_snapshot())
+        report = watch_report(effective.get("target_movies", ["ALL"]), get_snapshot(),
+                              effective.get("target_dates", ["ALL"]), effective.get("target_locations", ["ALL"]))
         return header + "\n\n" + status_text(base_config, settings) + ("\n\n" + report if report else "")
 
     match = re.match(r"^/(\w+)(?:@\w+)?\s*(.*)$", text.strip(), flags=re.S)
@@ -260,14 +297,14 @@ def handle_command(text: str, settings: dict, base_config: dict, get_snapshot=No
             if bad:
                 return f"❌ Could not read: {escape(', '.join(bad))}\nUse e.g. 2026-12-22, 22 Dec, today or tomorrow."
             settings["target_dates"] = sorted(set(parsed))
-        return "✅ Dates updated.\n\n" + status_text(base_config, settings)
+        return with_report("✅ Dates updated.")
 
     if cmd in ("branches", "branch", "locations", "location"):
         values = _split(args)
         if not values:
             return "Usage: <code>/branches BSC, SKS</code> (or <code>/branches ALL</code>)"
         settings["target_locations"] = ["ALL"] if any(v.upper() == "ALL" for v in values) else values
-        return "✅ Branches updated.\n\n" + status_text(base_config, settings)
+        return with_report("✅ Branches updated.")
 
     if cmd == "pause":
         settings["paused"] = True
