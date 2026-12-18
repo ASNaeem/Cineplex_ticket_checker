@@ -6,6 +6,7 @@ import re
 from datetime import datetime, timedelta
 from cineplex_api import StarCineplexClient, localized, SITE_URL, SHOWTIMES_URL
 from notifier import Notifier
+import telegram_control
 
 ENV_FILE = ".env"
 CONFIG_FILE = "config.json"
@@ -22,7 +23,8 @@ def load_env_file(filepath: str) -> dict:
                 env_vars[key.strip()] = val.strip().strip('"').strip("'")
     return env_vars
 
-def load_config() -> dict:
+def load_config(include_bot_settings: bool = True) -> dict:
+    """Settings from config.json, then .env / environment, then (unless disabled) the Telegram bot's overrides."""
     config = {}
     if os.path.exists(CONFIG_FILE):
         with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
@@ -84,6 +86,9 @@ def load_config() -> dict:
     tg_chat = get_var("TELEGRAM_CHAT_ID")
     if tg_chat:
         config["telegram_chat_id"] = tg_chat
+
+    if include_bot_settings:
+        telegram_control.apply_overrides(config)
 
     return config
 
@@ -166,10 +171,17 @@ def run_checker_once(notified_releases=None, page=None) -> bool:
     if notified_releases is None:
         notified_releases = load_notified()
 
-    config = load_config()
-    checker_enabled = str(config.get("CHECKER_ENABLED", os.environ.get("CHECKER_ENABLED", "true"))).lower()
+    base_config = load_config(include_bot_settings=False)
+    checker_enabled = str(base_config.get("CHECKER_ENABLED", os.environ.get("CHECKER_ENABLED", "true"))).lower()
     if checker_enabled in ["false", "0", "off", "paused", "no", "disabled"]:
         print("⏸️ Ticket Checker is currently PAUSED. (Set CHECKER_ENABLED=true in GitHub Secrets/Vars or .env to resume.)")
+        return False
+
+    # Apply any /watch, /dates, /branches, /pause ... commands sent to the Telegram bot.
+    telegram_control.poll_commands(base_config)
+    config = telegram_control.apply_overrides(dict(base_config))
+    if config.get("bot_paused"):
+        print("⏸️ Paused from Telegram. Send /resume to the bot to start checking again.")
         return False
 
     if page is None:
@@ -285,6 +297,9 @@ def main():
     print(f"🎯 Target Movie(s)   : {', '.join(config.get('target_movies', []))}")
     print(f"📅 Target Date(s)    : {', '.join(config.get('target_dates', []))}")
     print(f"📍 Target Location(s): {', '.join(map(str, config.get('target_locations', [])))}")
+    if config.get("bot_paused"):
+        print("⏸️ Paused from Telegram (send /resume to the bot)")
+    print("🤖 Telegram commands: /watch, /dates, /branches, /status, /pause, /resume, /reset, /help")
     print(f"⏱️ Check Interval   : Every {check_interval} seconds")
     print("=====================================================\n")
 

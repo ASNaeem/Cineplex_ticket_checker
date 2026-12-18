@@ -22,6 +22,8 @@ downloads/
 .idea/
 *.swp
 
-# Local alert history (which shows were already alerted)
+# Local state: alert history and Telegram bot settings
 notified_state.json
 notified_state.json.tmp
+bot_settings.json
+bot_settings.json.tmp

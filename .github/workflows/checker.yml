@@ -32,10 +32,12 @@ jobs:
           pip install -r requirements.txt
           python -m playwright install chromium
 
-      - name: Restore alert history
+      - name: Restore alert history and bot settings
         uses: actions/cache/restore@v4
         with:
-          path: notified_state.json
+          path: |
+            notified_state.json
+            bot_settings.json
           key: notified-state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: notified-state-
 
@@ -52,10 +54,13 @@ jobs:
         run: |
           python .github/run_cloud.py
 
-      # Runs even when the job fails or is cancelled, so already-sent alerts are not repeated next run.
-      - name: Save alert history
-        if: always() && hashFiles('notified_state.json') != ''
+      # Runs even when the job fails or is cancelled, so already-sent alerts are not repeated
+      # and Telegram bot settings are kept for the next run.
+      - name: Save alert history and bot settings
+        if: always() && (hashFiles('notified_state.json') != '' || hashFiles('bot_settings.json') != '')
         uses: actions/cache/save@v4
         with:
-          path: notified_state.json
+          path: |
+            notified_state.json
+            bot_settings.json
           key: notified-state-${{ github.run_id }}-${{ github.run_attempt }}

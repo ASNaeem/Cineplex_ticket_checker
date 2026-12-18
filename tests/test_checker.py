@@ -133,6 +133,8 @@ class RunCheckerTests(unittest.TestCase):
             mock.patch.object(checker, "STATE_FILE", self.state),
             mock.patch.object(checker, "ENV_FILE", os.path.join(self.dir.name, "none.env")),
             mock.patch.object(checker, "CONFIG_FILE", os.path.join(self.dir.name, "none.json")),
+            mock.patch.object(checker.telegram_control, "SETTINGS_FILE", os.path.join(self.dir.name, "bot.json")),
+            mock.patch.object(checker.telegram_control, "poll_commands", lambda cfg: False),
         ]
         for p in self.patches:
             p.start()
@@ -167,6 +169,22 @@ class RunCheckerTests(unittest.TestCase):
         checker.run_checker_once(checker.load_notified(), page=object())
         self.assertEqual(len(self.sent), 2)
         self.assertEqual([(m["location"], m["date"]) for m in self.sent[1]], [("Sony Square, Mirpur", DAY_AFTER)])
+
+
+    def test_bot_overrides_targets_and_pause(self):
+        # Bot settings beat the TARGET_MOVIES=Avengers environment value.
+        # Dune only shows at BSC in the fake data, so limiting to SNY finds nothing.
+        checker.telegram_control.save_settings({"target_movies": ["Dune"], "target_locations": ["SNY"]})
+        self.assertFalse(checker.run_checker_once(checker.load_notified(), page=object()))
+        self.assertEqual(self.sent, [])
+        checker.telegram_control.save_settings({"target_movies": ["Dune"]})
+        self.assertTrue(checker.run_checker_once(checker.load_notified(), page=object()))
+        self.assertEqual([(m["movie"], m["location"]) for m in self.sent[-1]],
+                         [("Dune: Part Three", "Bashundhara City Shopping Mall, Panthapath")])
+        checker.telegram_control.save_settings({"paused": True})
+        before = len(self.sent)
+        self.assertFalse(checker.run_checker_once(checker.load_notified(), page=object()))
+        self.assertEqual(len(self.sent), before)
 
 
 class NotifierFormatTests(unittest.TestCase):

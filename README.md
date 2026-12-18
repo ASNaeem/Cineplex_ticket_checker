@@ -27,6 +27,23 @@ CHECK_INTERVAL_SECONDS=30
 
 Each check sends at most one combined alert, listing every newly on-sale movie, branch and date with its showtimes and free seats. A show counts once it is on sale with seats left. Each movie, branch and date is alerted only once: the history is kept in `notified_state.json` (git-ignored; on GitHub Actions it is carried between runs with the Actions cache). Delete that file to be alerted again.
 
+### Change targets from Telegram
+Once `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set, send these to your bot:
+
+| Command | Example |
+|---|---|
+| `/watch` movies (or `ALL`) | `/watch Avengers: Doomsday` |
+| `/dates` dates (or `ALL`) | `/dates 2026-12-22, tomorrow` (also `22 Dec`) |
+| `/branches` names or codes (or `ALL`) | `/branches BSC, SKS` |
+| `/status` | shows what is being watched |
+| `/pause`, `/resume` | stop or restart checking |
+| `/reset` | go back to the `.env` / GitHub settings |
+| `/help` | list the commands |
+
+Commands are read at the start of each check (every 30 seconds locally). Only messages from `TELEGRAM_CHAT_ID` are obeyed. Settings sent this way are saved in `bot_settings.json` (git-ignored) and take priority over `.env` and the GitHub variables. `CHECKER_ENABLED=false` still stops everything, and the bot cannot override it.
+
+Run only one copy of the checker at a time (local *or* GitHub Actions). Each copy keeps its own bot settings, and they would both answer your commands. On GitHub Actions, commands are read only while a run is active, and Telegram keeps unread messages for 24 hours.
+
 ### Step 3: Run the Ticket Checker
 Run the checker script in PowerShell or Command Prompt:
 ```bash

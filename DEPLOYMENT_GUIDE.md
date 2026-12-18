@@ -20,6 +20,7 @@ GitHub Actions is **NOT a web app**, so it has **no sleep timeout**. GitHub's cl
    - `TARGET_LOCATIONS`: optional, e.g. `BSC,SKS` (default `ALL`)
    - `CHECKER_ENABLED`: `true` (as a repository **variable**) to turn checking on
 4. **Done!** It runs in GitHub's cloud 24/7 automatically.
+5. You can change the movie, dates and branches from Telegram (`/watch`, `/dates`, `/branches`, `/status`; see the README). Commands are picked up by the next run, and the settings are carried between runs with the Actions cache.
 
 ---
 
