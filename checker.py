@@ -286,6 +286,7 @@ def main():
     with sync_playwright() as p:
         print("[*] Launching Playwright browser instance...")
         browser, page = launch_browser(p)
+        telegram_control.register_bot_commands(load_config(include_bot_settings=False))
         try:
             while True:
                 check_count += 1

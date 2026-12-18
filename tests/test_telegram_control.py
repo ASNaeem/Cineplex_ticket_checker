@@ -1,4 +1,5 @@
 """Offline tests for Telegram commands: fake updates in, replies captured, no network."""
+import json
 import os
 import sys
 import tempfile
@@ -364,6 +365,48 @@ class GroupAdminTests(unittest.TestCase):
         base = {**GROUP_BASE, "telegram_admin_ids": []}
         settings = self.poll([msg(1, "/watch Dune", GROUP, FRIEND)], base=base)
         self.assertEqual(settings["target_movies"], ["Dune"])
+
+
+class HelpAndMenuTests(unittest.TestCase):
+    def test_help_for_admin_lists_everything(self):
+        reply = tc.handle_command("/help", {}, BASE, is_admin=True)
+        for cmd in ("/status", "/movies", "/watch", "/dates", "/branches", "/pause", "/resume", "/reset", "/help"):
+            self.assertIn(cmd, reply)
+
+    def test_help_for_member_lists_only_usable_commands(self):
+        reply = tc.handle_command("/help", {}, BASE, is_admin=False)
+        for cmd in ("/status", "/movies", "/help"):
+            self.assertIn(cmd, reply)
+        for cmd in ("/watch", "/dates", "/branches", "/pause", "/reset"):
+            self.assertNotIn(cmd, reply)
+        self.assertIn("Only the admin", reply)
+
+    def test_start_is_help(self):
+        self.assertEqual(tc.handle_command("/start", {}, BASE, is_admin=False), tc.help_text(False))
+
+    def register(self, config):
+        calls = []
+        with mock.patch.object(tc, "_bot_api", lambda token, method, payload: calls.append((method, payload)) or {"ok": True}), \
+             mock.patch("builtins.print"):
+            self.assertTrue(tc.register_bot_commands(config))
+        return {json.dumps(p["scope"], sort_keys=True): [c["command"] for c in p["commands"]] for _, p in calls}
+
+    def test_menu_scopes_with_group_and_admin(self):
+        scopes = self.register({"telegram_bot_token": "t", "telegram_chat_id": "-100", "telegram_admin_ids": ["7"]})
+        everyone = ["status", "movies", "help"]
+        full = [c for c, _, _ in tc.COMMANDS]
+        self.assertEqual(scopes['{"type": "default"}'], everyone)
+        self.assertEqual(scopes['{"type": "all_group_chats"}'], everyone)
+        self.assertEqual(scopes['{"chat_id": 7, "type": "chat"}'], full)
+        self.assertEqual(scopes['{"chat_id": -100, "type": "chat_member", "user_id": 7}'], full)
+
+    def test_menu_without_admin_shows_everything(self):
+        scopes = self.register({"telegram_bot_token": "t", "telegram_chat_id": "5"})
+        self.assertEqual(len(scopes), 2)
+        self.assertTrue(all(len(v) == len(tc.COMMANDS) for v in scopes.values()))
+
+    def test_menu_needs_token(self):
+        self.assertFalse(tc.register_bot_commands({"telegram_bot_token": ""}))
 
 
 if __name__ == "__main__":

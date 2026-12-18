@@ -11,7 +11,8 @@ workspace_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if workspace_dir not in sys.path:
     sys.path.insert(0, workspace_dir)
 
-from checker import run_checker_once, launch_browser, load_notified
+from checker import run_checker_once, launch_browser, load_notified, load_config
+import telegram_control
 
 ITERATIONS = 10
 INTERVAL_SECONDS = 30
@@ -29,6 +30,7 @@ def main():
     with sync_playwright() as p:
         print("[*] Launching Playwright browser...")
         browser, page = launch_browser(p)
+        telegram_control.register_bot_commands(load_config(include_bot_settings=False))
         try:
             notified_releases = load_notified()
             print(f"[*] Loaded {len(notified_releases)} previously alerted show(s).")

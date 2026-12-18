@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
@@ -32,21 +33,44 @@ TOO_MANY_MATCHES = 4
 READ_ONLY_COMMANDS = {"start", "help", "status", "movies"}
 ADMIN_ONLY_REPLY = "🔒 Only the admin can change what is watched. You can use /status and /movies."
 
-HELP_TEXT = (
-    "🎟️ <b>Star Cineplex ticket checker</b>\n\n"
-    "/watch <i>movie</i>[, <i>movie</i>…] — movies to watch for (or ALL)\n"
-    "/dates <i>date</i>[, …] — e.g. 2026-12-22, 22 Dec, today, tomorrow (or ALL)\n"
-    "/branches <i>branch</i>[, …] — name or code, e.g. BSC, SKS, Sony Square (or ALL)\n"
-    "/status — show what is being watched\n"
-    "/movies — movies on sale and coming soon (/movies all for every listed movie)\n"
-    "/pause, /resume — stop or restart checking\n"
-    "/reset — go back to the .env / GitHub settings\n"
-    "<i>Changing settings may be limited to the admin.</i>\n\n"
-    "Examples:\n"
-    "<code>/watch Avengers: Doomsday</code>\n"
-    "<code>/dates 2026-12-22, 2026-12-23</code>\n"
-    "<code>/branches BSC, SKS</code>"
-)
+# (command, menu description, admin only). Order is the order shown in Telegram's "/" menu.
+COMMANDS = [
+    ("status", "What is watched and whether tickets are out", False),
+    ("movies", "Movies on sale and coming soon", False),
+    ("watch", "Set movies to watch, e.g. /watch Avengers", True),
+    ("dates", "Set dates, e.g. /dates 22 Dec, tomorrow", True),
+    ("branches", "Set branches, e.g. /branches BSC, SKS", True),
+    ("pause", "Stop checking", True),
+    ("resume", "Start checking again", True),
+    ("reset", "Go back to the .env / GitHub settings", True),
+    ("help", "List the commands", False),
+]
+
+
+def help_text(is_admin: bool = True) -> str:
+    lines = ["🎟️ <b>Star Cineplex ticket checker</b>", ""]
+    lines += [
+        "/status — what is being watched, and whether tickets are out for each date",
+        "/movies — movies on sale and coming soon (<code>/movies all</code> for every listed movie)",
+    ]
+    if is_admin:
+        lines += [
+            "/watch <i>movie</i>[, <i>movie</i>…] — movies to watch for (or ALL)",
+            "/dates <i>date</i>[, …] — e.g. 2026-12-22, 22 Dec, today, tomorrow (or ALL)",
+            "/branches <i>branch</i>[, …] — name or code, e.g. BSC, SKS, Sony Square (or ALL)",
+            "/pause, /resume — stop or restart checking",
+            "/reset — go back to the .env / GitHub settings",
+        ]
+    lines += ["/help — this list"]
+    if is_admin:
+        lines += ["", "Examples:", "<code>/watch Avengers: Doomsday</code>",
+                  "<code>/dates 2026-12-22, 2026-12-23</code>", "<code>/branches BSC, SKS</code>"]
+    else:
+        lines += ["", "<i>Only the admin can change what is watched.</i>"]
+    return "\n".join(lines)
+
+
+HELP_TEXT = help_text(True)
 
 
 def load_settings(path: str = None) -> dict:
@@ -266,11 +290,11 @@ def handle_command(text: str, settings: dict, base_config: dict, get_snapshot=No
     if not match:
         return "Unknown command. Send /help for the list."
     cmd, args = match.group(1).lower(), match.group(2).strip()
+    if cmd in ("start", "help"):
+        return help_text(is_admin)
     if cmd not in READ_ONLY_COMMANDS and not is_admin:
         return ADMIN_ONLY_REPLY
 
-    if cmd in ("start", "help"):
-        return HELP_TEXT
     if cmd == "status":
         return with_report("")[2:]
     if cmd == "movies":
@@ -395,3 +419,55 @@ def acknowledge_updates(bot_token: str, offset: int):
         urllib.request.urlopen(f"https://api.telegram.org/bot{bot_token}/getUpdates?{params}", timeout=20).read()
     except Exception as e:
         print(f"⚠️ Could not confirm Telegram updates: {e}")
+
+
+def _bot_api(bot_token: str, method: str, payload: dict) -> dict:
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{bot_token}/{method}",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            return json.loads(e.read().decode("utf-8"))
+        except Exception:
+            return {"ok": False, "description": f"HTTP {e.code}"}
+
+
+def register_bot_commands(config: dict) -> bool:
+    """Fill Telegram's "/" command menu: everyone sees the read-only commands, admins see all.
+
+    Safe to call at every start; failures are only logged.
+    """
+    bot_token = (config.get("telegram_bot_token") or "").strip()
+    chat_id = (config.get("telegram_chat_id") or "").strip()
+    if not bot_token or bot_token == "PASTE_YOUR_TELEGRAM_BOT_TOKEN_HERE":
+        return False
+    admin_ids = [str(a).strip() for a in config.get("telegram_admin_ids", []) if str(a).strip()]
+    everyone = [{"command": c, "description": d} for c, d, admin_only in COMMANDS if not admin_only]
+    full = [{"command": c, "description": d} for c, d, _ in COMMANDS]
+    is_group = chat_id.startswith("-")
+
+    # Without an admin setting everyone in the chat may change settings, so show everything.
+    scopes = [({"type": "default"}, full if not admin_ids else everyone),
+              ({"type": "all_group_chats"}, full if not admin_ids else everyone)]
+    for admin in admin_ids:
+        scopes.append(({"type": "chat", "chat_id": int(admin)}, full))          # admin's private chat
+        if is_group:
+            scopes.append(({"type": "chat_member", "chat_id": int(chat_id), "user_id": int(admin)}, full))
+
+    ok = True
+    for scope, commands in scopes:
+        try:
+            result = _bot_api(bot_token, "setMyCommands", {"commands": commands, "scope": scope})
+        except Exception as e:
+            result = {"ok": False, "description": str(e)}
+        if not result.get("ok"):
+            ok = False
+            print(f"⚠️ Could not set the Telegram command menu for {scope['type']}: {result.get('description')}")
+    if ok:
+        print("🤖 Telegram command menu registered.")
+    return ok
