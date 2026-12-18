@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from cineplex_api import StarCineplexClient, localized, SITE_URL, SHOWTIMES_URL
 from notifier import Notifier
 import telegram_control
+from matching import normalize_title, is_movie_match, movie_titles  # noqa: F401 (re-exported)
 
 ENV_FILE = ".env"
 CONFIG_FILE = "config.json"
@@ -92,23 +93,6 @@ def load_config(include_bot_settings: bool = True) -> dict:
 
     return config
 
-def normalize_title(t: str) -> str:
-    """Removes spaces and punctuation for robust movie title matching."""
-    # Keep letters of any script (titles also come in Bangla), drop the rest.
-    return re.sub(r'[\W_]', '', str(t)).lower()
-
-def is_movie_match(movie_title: str, target_movies: list) -> bool:
-    if not target_movies or "ALL" in [m.upper() for m in target_movies]:
-        return True
-    norm_title = normalize_title(movie_title)
-    if not norm_title:
-        return False
-    for target in target_movies:
-        norm_target = normalize_title(target)
-        if norm_target and (norm_target in norm_title or norm_title in norm_target):
-            return True
-    return False
-
 def is_date_match(show_date_str: str, target_dates: list) -> bool:
     if not target_dates or "ALL" in [d.upper() for d in target_dates]:
         return True
@@ -129,9 +113,6 @@ def is_location_match(venue: dict, target_locations: list) -> bool:
         if target_str in ids or any(target_str in n for n in names):
             return True
     return False
-
-def movie_titles(movie: dict) -> list:
-    return [t for t in (localized(movie.get("title"), "en"), localized(movie.get("title"), "bn"), movie.get("slug", "")) if t]
 
 def is_bookable(show: dict) -> bool:
     return str(show.get("status", "")).lower() == "selling" and int(show.get("availableSeats") or 0) > 0
@@ -177,8 +158,15 @@ def run_checker_once(notified_releases=None, page=None) -> bool:
         print("⏸️ Ticket Checker is currently PAUSED. (Set CHECKER_ENABLED=true in GitHub Secrets/Vars or .env to resume.)")
         return False
 
+    # Read the site at most once per check: for bot commands that need the movie list, then for the check.
+    fetched = {}
+    def get_snapshot():
+        if "snapshot" not in fetched:
+            fetched["snapshot"] = StarCineplexClient(page).fetch() if page is not None else None
+        return fetched["snapshot"]
+
     # Apply any /watch, /dates, /branches, /pause ... commands sent to the Telegram bot.
-    telegram_control.poll_commands(base_config)
+    telegram_control.poll_commands(base_config, get_snapshot)
     config = telegram_control.apply_overrides(dict(base_config))
     if config.get("bot_paused"):
         print("⏸️ Paused from Telegram. Send /resume to the bot to start checking again.")
@@ -200,7 +188,7 @@ def run_checker_once(notified_releases=None, page=None) -> bool:
         telegram_chat_id=config.get("telegram_chat_id", "")
     )
 
-    snapshot = StarCineplexClient(page).fetch()
+    snapshot = get_snapshot()
     if snapshot is None:
         print("⚠️ Could not read showtimes from starcineplex.com.")
         if not _site_alert_sent:

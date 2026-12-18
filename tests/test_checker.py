@@ -134,7 +134,7 @@ class RunCheckerTests(unittest.TestCase):
             mock.patch.object(checker, "ENV_FILE", os.path.join(self.dir.name, "none.env")),
             mock.patch.object(checker, "CONFIG_FILE", os.path.join(self.dir.name, "none.json")),
             mock.patch.object(checker.telegram_control, "SETTINGS_FILE", os.path.join(self.dir.name, "bot.json")),
-            mock.patch.object(checker.telegram_control, "poll_commands", lambda cfg: False),
+            mock.patch.object(checker.telegram_control, "poll_commands", lambda *a, **k: False),
         ]
         for p in self.patches:
             p.start()

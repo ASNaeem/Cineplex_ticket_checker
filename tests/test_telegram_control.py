@@ -9,6 +9,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import telegram_control as tc
+from cineplex_api import Snapshot
 from notifier import Notifier
 
 BASE = {"target_movies": ["Avengers"], "target_dates": ["ALL"], "target_locations": ["ALL"],
@@ -92,6 +93,102 @@ class HandleCommandTests(unittest.TestCase):
 
     def test_unknown(self):
         self.assertIn("Unknown command", self.run_cmd("/fly"))
+
+
+def movie(mid, en, released=None, bn=""):
+    return {"id": mid, "title": {"en": en, "bn": bn}, "slug": en.lower().replace(" ", "-"),
+            "localReleaseDate": released}
+
+
+def selling(mid, n=1):
+    return [{"movieId": mid, "status": "Selling", "availableSeats": 10} for _ in range(n)]
+
+
+SNAP = Snapshot(
+    venues={},
+    movies={m["id"]: m for m in [
+        movie("av", "Avengers: Doomsday", "2026-12-18"),
+        movie("ae", "Avengers Endgame: Encore", "2026-09-25"),
+        movie("du", "Dune: Part Three", "2026-12-17"),
+        movie("ju", "Jumanji: Open World", "2099-12-25"),
+        movie("old", "Old Film", "2020-01-01"),
+    ]},
+    shows=selling("av", 3) + selling("du", 1) + [{"movieId": "ae", "status": "Selling", "availableSeats": 0}],
+)
+
+
+class MovieNameReportTests(unittest.TestCase):
+    def watch(self, args):
+        settings = {}
+        reply = tc.handle_command(f"/watch {args}", settings, BASE, lambda: SNAP)
+        return reply, settings
+
+    def test_exact_match_shows_sale_status(self):
+        reply, settings = self.watch("avengers doomsday")
+        self.assertEqual(settings["target_movies"], ["avengers doomsday"])
+        self.assertIn("<b>Avengers: Doomsday</b>: on sale, 3 shows", reply)
+        self.assertNotIn("Endgame", reply)
+
+    def test_ambiguous_lists_on_sale_first(self):
+        reply, _ = self.watch("Avengers")
+        self.assertIn("matches 2 movies", reply)
+        self.assertLess(reply.index("Doomsday"), reply.index("Endgame"))
+        self.assertIn("Endgame: Encore</b>: listed, nothing on sale yet", reply)  # sold-out show is not "on sale"
+
+    def test_typo_suggests_but_still_saves(self):
+        reply, settings = self.watch("Avangers")
+        self.assertEqual(settings["target_movies"], ["Avangers"])
+        self.assertIn("doesn't match any movie", reply)
+        self.assertIn("<code>Avengers: Doomsday</code>", reply)
+
+    def test_close_title_suggested(self):
+        reply, _ = self.watch("Dune 3")
+        self.assertIn("<code>Dune: Part Three</code>", reply)
+
+    def test_unknown_without_suggestion(self):
+        reply, _ = self.watch("Zzqx Totally Unknown")
+        self.assertIn("doesn't match any movie", reply)
+        self.assertNotIn("Did you mean", reply)
+
+    def test_too_many_matches_warns(self):
+        many = Snapshot(venues={}, shows=[], movies={str(i): movie(str(i), f"Film {i}") for i in range(7)})
+        reply = tc.handle_command("/watch film", {}, BASE, lambda: many)
+        self.assertIn("matches 7 movies", reply)
+        self.assertIn("and 3 more", reply)
+
+    def test_site_unavailable(self):
+        reply = tc.handle_command("/watch Dune", {}, BASE, lambda: None)
+        self.assertIn("Could not check these names", reply)
+
+    def test_watch_all_skips_report(self):
+        reply = tc.handle_command("/watch ALL", {}, BASE, lambda: SNAP)
+        self.assertNotIn("🔎", reply)
+        self.assertNotIn("⚠️", reply)
+
+    def test_status_includes_report(self):
+        reply = tc.handle_command("/status", {"target_movies": ["dune"]}, BASE, lambda: SNAP)
+        self.assertTrue(reply.startswith("📋"))
+        self.assertIn("<b>Dune: Part Three</b>: on sale, 1 show", reply)
+
+    def test_movies_lists_on_sale_and_coming_soon(self):
+        with mock.patch.object(tc, "_today", return_value=date(2026, 12, 18)):
+            reply = tc.handle_command("/movies", {}, BASE, lambda: SNAP)
+        on_sale, soon = reply.split("Coming soon")
+        self.assertLess(on_sale.index("Avengers: Doomsday"), on_sale.index("Dune: Part Three"))
+        self.assertIn("Jumanji: Open World", soon)
+        self.assertNotIn("Old Film", reply)
+        self.assertNotIn("Endgame", reply)
+
+    def test_movies_all(self):
+        reply = tc.handle_command("/movies all", {}, BASE, lambda: SNAP)
+        self.assertIn("All 5 listed movies", reply)
+        self.assertIn("Old Film", reply)
+
+    def test_snapshot_only_fetched_when_needed(self):
+        calls = []
+        tc.handle_command("/dates tomorrow", {}, BASE, lambda: calls.append(1) or SNAP)
+        tc.handle_command("/pause", {}, BASE, lambda: calls.append(1) or SNAP)
+        self.assertEqual(calls, [])
 
 
 class PollCommandsTests(unittest.TestCase):

@@ -14,6 +14,9 @@ import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from html import escape
 
+from cineplex_api import localized
+from matching import (is_coming_soon, matching_movies, release_date, shows_on_sale_by_movie,
+                      suggest_movies)
 from notifier import Notifier
 
 if hasattr(sys.stdout, 'reconfigure'):
@@ -22,6 +25,7 @@ if hasattr(sys.stdout, 'reconfigure'):
 SETTINGS_FILE = os.environ.get("TELEGRAM_SETTINGS_FILE", "bot_settings.json")
 DHAKA = timezone(timedelta(hours=6))
 OVERRIDE_KEYS = ("target_movies", "target_dates", "target_locations")
+TOO_MANY_MATCHES = 4
 
 HELP_TEXT = (
     "🎟️ <b>Star Cineplex ticket checker</b>\n\n"
@@ -29,6 +33,7 @@ HELP_TEXT = (
     "/dates <i>date</i>[, …] — e.g. 2026-12-22, 22 Dec, today, tomorrow (or ALL)\n"
     "/branches <i>branch</i>[, …] — name or code, e.g. BSC, SKS, Sony Square (or ALL)\n"
     "/status — show what is being watched\n"
+    "/movies — movies on sale and coming soon (/movies all for every listed movie)\n"
     "/pause, /resume — stop or restart checking\n"
     "/reset — go back to the .env / GitHub settings\n\n"
     "Examples:\n"
@@ -109,6 +114,81 @@ def _fmt_list(values) -> str:
     return escape(", ".join(values)) if values else "ALL"
 
 
+def _today() -> date:
+    return datetime.now(DHAKA).date()
+
+
+def describe_movie(movie: dict, on_sale: dict, today: date) -> str:
+    title = escape(localized(movie.get("title")))
+    count = on_sale.get(movie.get("id"), 0)
+    if count:
+        return f"<b>{title}</b>: on sale, {count} show{'s' if count != 1 else ''}"
+    if is_coming_soon(movie, today):
+        d = release_date(movie)
+        return f"<b>{title}</b>: coming soon" + (f", {d.strftime('%d %b %Y')}" if d else "")
+    return f"<b>{title}</b>: listed, nothing on sale yet"
+
+
+def watch_report(targets: list, snapshot) -> str:
+    """For each movie target, say which movies on the site it matches, or suggest close titles."""
+    targets = [t for t in (targets or []) if t.upper() != "ALL"]
+    if not targets:
+        return ""
+    if snapshot is None:
+        return "<i>Could not check these names against the site right now.</i>"
+    movies = list(snapshot.movies.values())
+    on_sale = shows_on_sale_by_movie(snapshot.shows)
+    today = _today()
+    lines = []
+    for target in targets:
+        found = matching_movies(movies, target)
+        # Movies on sale first, so the relevant match is at the top.
+        found.sort(key=lambda m: (-on_sale.get(m.get("id"), 0), localized(m.get("title"))))
+        t = escape(target)
+        if not found:
+            line = f"⚠️ <b>{t}</b> doesn't match any movie on the site yet. You'll still be alerted if one appears."
+            close = suggest_movies(movies, target)
+            if close:
+                line += "\n      Did you mean: " + ", ".join(
+                    f"<code>{escape(localized(m.get('title')))}</code>" for m in close) + "?"
+            lines.append(line)
+        elif len(found) > TOO_MANY_MATCHES:
+            shown = "\n".join("      • " + describe_movie(m, on_sale, today) for m in found[:TOO_MANY_MATCHES])
+            lines.append(f"⚠️ <b>{t}</b> matches {len(found)} movies, so a more specific name may be better:\n"
+                         f"{shown}\n      … and {len(found) - TOO_MANY_MATCHES} more")
+        else:
+            label = "matches" if len(found) == 1 else f"matches {len(found)} movies"
+            lines.append(f"🔎 <b>{t}</b> {label}:\n" + "\n".join(
+                "      • " + describe_movie(m, on_sale, today) for m in found))
+    return "\n".join(lines)
+
+
+def movies_text(snapshot, show_all: bool = False) -> str:
+    if snapshot is None:
+        return "⚠️ Could not read the movie list from starcineplex.com right now. Try again in a minute."
+    movies = list(snapshot.movies.values())
+    on_sale = shows_on_sale_by_movie(snapshot.shows)
+    today = _today()
+
+    def entry(m):
+        return f"• <code>{escape(localized(m.get('title')))}</code>"
+
+    if show_all:
+        ordered = sorted(movies, key=lambda m: localized(m.get("title")).lower())
+        return f"🎬 <b>All {len(ordered)} listed movies</b> (tap a name to copy it)\n" + "\n".join(map(entry, ordered))
+
+    selling = sorted((m for m in movies if on_sale.get(m.get("id"))),
+                     key=lambda m: -on_sale[m.get("id")])
+    soon = sorted((m for m in movies if not on_sale.get(m.get("id")) and is_coming_soon(m, today)),
+                  key=lambda m: (release_date(m) or date.max, localized(m.get("title"))))
+    parts = ["🎬 <b>On sale now</b> (tap a name to copy it)"]
+    parts += [f"{entry(m)}: {on_sale[m.get('id')]} shows" for m in selling] or ["• none"]
+    parts += ["", "🔜 <b>Coming soon</b>"]
+    parts += [entry(m) + (f": {release_date(m).strftime('%d %b %Y')}" if release_date(m) else "") for m in soon] or ["• none"]
+    parts += ["", "Send <code>/watch name</code> to watch one, or <code>/movies all</code> for every listed movie."]
+    return "\n".join(parts)
+
+
 def status_text(base_config: dict, settings: dict) -> str:
     effective = apply_overrides(dict(base_config), settings)
 
@@ -126,8 +206,19 @@ def status_text(base_config: dict, settings: dict) -> str:
     ])
 
 
-def handle_command(text: str, settings: dict, base_config: dict) -> str:
-    """Apply one command to settings (in place) and return the reply (Telegram HTML)."""
+def handle_command(text: str, settings: dict, base_config: dict, get_snapshot=None) -> str:
+    """Apply one command to settings (in place) and return the reply (Telegram HTML).
+
+    get_snapshot, if given, returns the site's current Snapshot (or None); it is only
+    called for commands that need the movie list.
+    """
+    get_snapshot = get_snapshot or (lambda: None)
+
+    def with_report(header: str) -> str:
+        effective = apply_overrides(dict(base_config), settings)
+        report = watch_report(effective.get("target_movies", ["ALL"]), get_snapshot())
+        return header + "\n\n" + status_text(base_config, settings) + ("\n\n" + report if report else "")
+
     match = re.match(r"^/(\w+)(?:@\w+)?\s*(.*)$", text.strip(), flags=re.S)
     if not match:
         return "Unknown command. Send /help for the list."
@@ -136,14 +227,16 @@ def handle_command(text: str, settings: dict, base_config: dict) -> str:
     if cmd in ("start", "help"):
         return HELP_TEXT
     if cmd == "status":
-        return status_text(base_config, settings)
+        return with_report("")[2:]
+    if cmd == "movies":
+        return movies_text(get_snapshot(), show_all=args.strip().lower() == "all")
 
     if cmd in ("watch", "movies", "movie"):
         values = _split(args)
         if not values:
             return "Usage: <code>/watch Avengers: Doomsday</code> (or <code>/watch ALL</code>)"
         settings["target_movies"] = ["ALL"] if any(v.upper() == "ALL" for v in values) else values
-        return "✅ Movies updated.\n\n" + status_text(base_config, settings)
+        return with_report("✅ Movies updated.")
 
     if cmd in ("dates", "date"):
         values = _split(args)
@@ -194,8 +287,10 @@ def fetch_updates(bot_token: str, offset: int = None) -> list:
     return data.get("result", [])
 
 
-def poll_commands(base_config: dict) -> bool:
+def poll_commands(base_config: dict, get_snapshot=None) -> bool:
     """Read and apply new bot commands. base_config must not already include bot overrides.
+
+    get_snapshot (optional) returns the site's current Snapshot, used to check movie names.
 
     Returns True if any command was handled.
     """
@@ -227,7 +322,7 @@ def poll_commands(base_config: dict) -> bool:
             print(f"🚫 Ignored Telegram command from another chat: {text.split()[0]}")
             continue
         print(f"🤖 Telegram command: {text}")
-        reply = handle_command(text, settings, base_config)
+        reply = handle_command(text, settings, base_config, get_snapshot)
         handled = True
         # Save before replying so a failed reply never re-applies the command.
         save_settings(settings)

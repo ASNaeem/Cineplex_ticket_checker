@@ -36,9 +36,12 @@ Once `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set, send these to your bot
 | `/dates` dates (or `ALL`) | `/dates 2026-12-22, tomorrow` (also `22 Dec`) |
 | `/branches` names or codes (or `ALL`) | `/branches BSC, SKS` |
 | `/status` | shows what is being watched |
+| `/movies` (or `/movies all`) | movies on sale and coming soon; tap a name to copy it |
 | `/pause`, `/resume` | stop or restart checking |
 | `/reset` | go back to the `.env` / GitHub settings |
 | `/help` | list the commands |
+
+After `/watch` (and in `/status`), the bot says which movies on the site each name matches and whether they are on sale. It warns when a name matches nothing or matches many movies, and suggests close titles for typos (e.g. `Avangers` → *Avengers: Doomsday*). A name that matches nothing is still saved, so you can watch for a movie before the site lists it.
 
 Commands are read at the start of each check (every 30 seconds locally). Only messages from `TELEGRAM_CHAT_ID` are obeyed. Settings sent this way are saved in `bot_settings.json` (git-ignored) and take priority over `.env` and the GitHub variables. `CHECKER_ENABLED=false` still stops everything, and the bot cannot override it.
 
@@ -59,4 +62,6 @@ To check your Telegram settings, run `python test_telegram.py`. To run the offli
 - [cineplex_api.py](cineplex_api.py): Loads the public showtimes page in Playwright and reads the venues, movies and shows it fetches.
 - [notifier.py](notifier.py): Audio chime sound, native Windows Toast notification, and Webhook triggers.
 - [.env.example](.env.example): Configuration template.
-- [tests/](tests/): Offline tests for matching, alert history and the alert message.
+- [telegram_control.py](telegram_control.py): Telegram bot commands.
+- [matching.py](matching.py): Movie title matching and suggestions.
+- [tests/](tests/): Offline tests for matching, alert history, alert messages and bot commands.
