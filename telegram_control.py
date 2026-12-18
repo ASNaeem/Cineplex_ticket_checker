@@ -344,4 +344,17 @@ def poll_commands(base_config: dict, get_snapshot=None) -> bool:
         notifier.send_telegram(reply, label="bot reply", chat_id=msg_chat_id)
 
     save_settings(settings)
+    # Tell Telegram these updates are done, so another copy of the checker with its own
+    # settings file (e.g. the next GitHub Actions run, or a local run) does not answer them again.
+    acknowledge_updates(bot_token, settings["update_offset"])
     return handled
+
+
+def acknowledge_updates(bot_token: str, offset: int):
+    """Confirm every update below offset; Telegram then stops returning them to anyone."""
+    try:
+        params = urllib.parse.urlencode({"offset": offset, "limit": 1, "timeout": 0,
+                                         "allowed_updates": json.dumps(["message"])})
+        urllib.request.urlopen(f"https://api.telegram.org/bot{bot_token}/getUpdates?{params}", timeout=20).read()
+    except Exception as e:
+        print(f"⚠️ Could not confirm Telegram updates: {e}")

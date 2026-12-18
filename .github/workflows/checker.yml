@@ -1,9 +1,10 @@
 name: Cineplex Ticket Checker (30-Sec Interval)
 
 on:
-  schedule:
-    # Every 5 minutes (GitHub may start scheduled runs late). Pause with the CHECKER_ENABLED variable or /pause.
-    - cron: '*/5 * * * *'
+  # Off: starcineplex.com does not serve its data to GitHub's data-center runners, so the
+  # checker runs on a home machine instead (see README). Kept for manual runs only.
+  # schedule:
+  #   - cron: '*/5 * * * *'
   workflow_dispatch:
   repository_dispatch:
     types: [check_tickets]

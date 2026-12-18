@@ -195,9 +195,11 @@ class PollCommandsTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.replies = []
+        self.acked = []
         replies = self.replies
         self.patches = [
             mock.patch.object(tc, "SETTINGS_FILE", os.path.join(self.dir.name, "bot.json")),
+            mock.patch.object(tc, "acknowledge_updates", lambda token, offset: self.acked.append(offset)),
             mock.patch.object(Notifier, "send_telegram",
                               lambda self, text, label="", chat_id=None: replies.append(text) or True),
             mock.patch("builtins.print"),
@@ -224,6 +226,7 @@ class PollCommandsTests(unittest.TestCase):
         self.assertEqual(settings["target_movies"], ["Dune"])
         self.assertEqual(len(settings["target_dates"]), 1)
         self.assertEqual(settings["update_offset"], 14)
+        self.assertEqual(self.acked, [14])   # confirmed with Telegram so other copies skip them
         self.assertEqual(len(self.replies), 2)
 
         # Next poll asks Telegram only for newer updates.
@@ -256,9 +259,11 @@ class GroupAdminTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.replies = []
+        self.acked = []
         replies = self.replies
         self.patches = [
             mock.patch.object(tc, "SETTINGS_FILE", os.path.join(self.dir.name, "bot.json")),
+            mock.patch.object(tc, "acknowledge_updates", lambda token, offset: self.acked.append(offset)),
             mock.patch.object(Notifier, "send_telegram",
                               lambda self, text, label="", chat_id=None: replies.append((chat_id, text)) or True),
             mock.patch("builtins.print"),
